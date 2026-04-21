@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Calculadora de Emissão de CO₂ com Mapa — Protótipo</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+  <!-- Leaflet Routing Machine CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+
+  <style>
+    :root{
+      --bg:#f7fbfb;
+      --card:#ffffff;
+      --muted:#6b7280;
+      --accent:#6aa6a3;
+      --accent-2:#9fd3cf;
+      --success:#2f855a;
+      --danger:#e53e3e;
+      --shadow: 0 6px 18px rgba(16,24,40,0.06);
+      font-family: Inter, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      background: linear-gradient(180deg,var(--bg),#eef9f8 60%);
+      display:flex;
+      align-items:flex-start;
+      justify-content:center;
+      padding:20px;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+      color:#0f172a;
+    }
+
+    .container{
+      width:100%;
+      max-width:1100px;
+      display:grid;
+      grid-template-columns: 1fr 380px;
+      gap:20px;
+      align-items:start;
+    }
+
+    header{grid-column:1/-1;display:flex;gap:14px;align-items:center;margin-bottom:6px}
+    .logo{width:64px;height:64px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:20px;box-shadow:var(--shadow)}
+    h1{margin:0;font-size:20px}
+    p.lead{margin:0;color:var(--muted);font-size:13px}
+
+    .card{background:var(--card);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+    label{display:block;font-size:13px;color:#0f172a;margin-bottom:6px;font-weight:700}
+    input[type="text"], select{
+      width:100%;padding:10px 12px;border-radius:8px;border:1px solid #e6eef0;background:linear-gradient(180deg,#fff,#fbffff);font-size:14px;color:#0f172a;
+      outline:none;transition:box-shadow .12s,border-color .12s;
+    }
+    input:focus{box-shadow:0 6px 18px rgba(106,166,163,0.12);border-color:var(--accent)}
+    .muted{color:var(--muted);font-size:13px;margin-top:6px}
+
+    .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .full{grid-column:1/-1}
+
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    button{border:0;padding:10px 14px;border-radius:10px;background:var(--accent);color:white;font-weight:700;cursor:pointer;box-shadow:0 6px 14px rgba(106,166,163,0.18)}
+    button.secondary{background:transparent;color:var(--accent);border:1px solid rgba(106,166,163,0.18);box-shadow:none}
+    button.ghost{background:transparent;color:var(--muted);border:1px dashed #e6eef0}
+
+    .map-wrapper{margin-top:12px;border-radius:10px;overflow:hidden;border:1px solid #e6eef0;background:linear-gradient(180deg,#eaf7f6,#f7fffe)}
+    #map{width:100%;height:420px;display:block}
+
+    .summary{position:sticky;top:28px;display:flex;flex-direction:column;gap:12px}
+    .result-big{padding:16px;border-radius:12px;background:linear-gradient(180deg,#ffffff,#f7fffe);border:1px solid #e6f6f4}
+    .result-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .big-number{font-size:20px;font-weight:800}
+    .small-muted{font-size:13px;color:var(--muted)}
+
+    .tips{padding:12px;border-radius:12px;background:linear-gradient(180deg,#fff,#fbfffe);border:1px solid #eef9f8}
+    .tip{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}
+    .emoji{font-size:20px}
+
+    .divider{height:1px;background:linear-gradient(90deg,transparent,#eef9f8,transparent);margin:12px 0;border-radius:2px}
+    .meta{font-size:13px;color:var(--muted)}
+
+    @media (max-width:980px){
+      .container{grid-template-columns:1fr;padding:12px}
+      .summary{position:relative;top:0}
+      #map{height:320px}
+    }
+
+    /* Emoticon helper classes */
+    .data-emoji::before{content:"📊 ";font-size:14px}
+    .transport-emoji::before{content:"🚗 ";font-size:14px}
+    .distance-emoji::before{content:"📍 ";font-size:14px}
+    .co2-emoji::before{content:"🌍 ";font-size:14px}
+    .tip-emoji::before{content:"💡 ";font-size:14px}
+    .warn-emoji::before{content:"⚠️ ";font-size:14px}
+  </style>
+</head>
+<body>
+  <main class="container" role="main" aria-labelledby="title">
+    <header>
+      <div class="logo" aria-hidden="true">CO₂</div>
+      <div>
+        <h1 id="title">Calculadora de Emissão de CO₂ com Mapa 🌿</h1>
+        <p class="lead">Digite endereços, veja a rota no mapa e calcule a emissão estimada automaticamente.</p>
+      </div>
+    </header>
+
+    <!-- LEFT: Form + Map + Results -->
+    <section class="card" aria-labelledby="form-title">
+      <h3 id="form-title">Entradas do cálculo 🧭</h3>
+      <p class="muted">Somente endereço inicial e final. O mapa e a rota serão atualizados conforme você localizar os endereços.</p>
+
+      <div class="form-grid" style="margin-top:12px;">
+        <div class="full">
+          <label for="startLabel">Ponto inicial (endereço) 🏁</label>
+          <input id="startLabel" type="text" placeholder="Ex: Av. Paulista, São Paulo" autocomplete="off" />
+          <div class="muted">Digite o endereço e pressione Enter ou clique em "Localizar início".</div>
+        </div>
+
+        <div class="full">
+          <label for="endLabel">Ponto final (endereço) 🏁</label>
+          <input id="endLabel" type="text" placeholder="Ex: Estação da Luz, São Paulo" autocomplete="off" />
+          <div class="muted">Digite o endereço e pressione Enter ou clique em "Localizar destino".</div>
+        </div>
+
+        <div class="full" style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+          <button id="useLocation">📡 Localização atual</button>
+          <button id="locStart" class="secondary">🔎 Localizar início</button>
+          <button id="locEnd" class="secondary">🔎 Localizar destino</button>
+          <button id="pickOnMap" class="ghost">🗺️ Selecionar no mapa</button>
+          <button id="calc" class="ghost">🔢 Calcular emissão</button>
+        </div>
+      </div>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <div class="map-wrapper">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;">
+          <strong>Mapa interativo (clique para definir pontos) 🗺️</strong>
+          <span class="meta">Roteamento via OSRM; geocodificação via Nominatim (OpenStreetMap)</span>
+        </div>
+        <div id="map" role="application" aria-label="Mapa interativo"></div>
+        <div style="padding:10px;" class="map-hint muted">Ative "Selecionar no mapa" e clique para definir início e fim. Endereços digitados atualizam o mapa automaticamente.</div>
+      </div>
+
+      <div class="divider" aria-hidden="true"></div>
+
+      <div id="calcResults" class="card" style="margin-top:12px;">
+        <h4>Resultado 📈</h4>
+        <div id="resultsContent" style="margin-top:8px;">
+          <p class="meta">Nenhum cálculo realizado ainda. Localize os endereços e clique em <strong>Calcular emissão</strong>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Summary + Tips -->
+    <aside class="summary">
+      <div class="card result-big" aria-labelledby="summary-title">
+        <h3 id="summary-title">Resumo rápido ✨</h3>
+        <div style="margin-top:10px;">
+          <div class="result-row">
+            <div>
+              <div class="small-muted distance-emoji">Distância</div>
+              <div class="big-number" id="summaryDistance">— km</div>
+            </div>
+            <div>
+              <div class="small-muted co2-emoji">Emissão estimada</div>
+              <div class="big-number" id="summaryCO2">— kg CO₂</div>
+            </div>
+          </div>
+          <div style="margin-top:10px" class="meta">Valores são estimativas baseadas em fatores médios por km.</div>
+        </div>
+      </div>
+
+      <div class="card tips" aria-labelledby="tips-title">
+        <h4 id="tips-title">Dicas práticas para reduzir emissões 💡</h4>
+        <div class="tip"><div class="emoji">🚲</div><div><strong>Prefira bicicleta</strong> para trajetos curtos; zero emissões diretas.</div></div>
+        <div class="tip"><div class="emoji">🚌</div><div><strong>Transporte coletivo</strong> reduz emissão por passageiro quando bem utilizado.</div></div>
+        <div class="tip"><div class="emoji">🚗</div><div><strong>Carona e direção eficiente</strong> reduzem consumo e emissões.</div></div>
+        <div class="tip"><div class="emoji">🌱</div><div><strong>Compense</strong> com projetos certificados se quiser neutralizar emissões.</div></div>
+      </div>
+
+      <div class="card" aria-labelledby="factors-title">
+        <h4 id="factors-title">Fatores usados 🔎</h4>
+        <p class="meta">Estimativas médias por quilômetro (referência):</p>
+        <ul style="margin:8px 0 0 16px;color:var(--muted);">
+          <li class="transport-emoji">Bicicleta: <strong>0 g/km</strong></li>
+          <li class="transport-emoji">Carro: <strong>192 g CO₂/km</strong></li>
+          <li class="transport-emoji">Ônibus: <strong>105 g CO₂/km (por passageiro)</strong></li>
+          <li class="transport-emoji">Caminhão: <strong>900 g CO₂/km</strong></li>
+        </ul>
+      </div>
+    </aside>
+
+    <footer style="grid-column:1/-1;margin-top:6px;color:var(--muted);font-size:13px;text-align:center">
+      Protótipo para testes • Serviços públicos de roteamento e geocodificação têm limites de uso.
+    </footer>
+  </main>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Leaflet Routing Machine + OSRM -->
+  <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js"></script>
+
+  <script>
+    /****************************************************************
+     * Protótipo funcional:
+     * - Apenas campos de endereço (início e fim)
+     * - Geocodificação com Nominatim (OpenStreetMap)
+     * - Roteamento com OSRM (router.project-osrm.org)
+     * - Mapa (Leaflet) sincronizado com os campos em tempo real
+     * - Botões: Localização atual, Localizar início, Localizar destino, Selecionar no mapa, Calcular emissão
+     * - Cálculo de emissão usando distância da rota (fallback: haversine)
+     ****************************************************************/
+
+    // Emission factors (g CO2 per km)
+    const EMISSION_FACTORS = { bicycle:0, car:192, bus:105, truck:900 };
+
+    // DOM refs
+    const startLabel = document.getElementById('startLabel');
+    const endLabel = document.getElementById('endLabel');
+    const useLocationBtn = document.getElementById('useLocation');
+    const locStartBtn = document.getElementById('locStart');
+    const locEndBtn = document.getElementById('locEnd');
+    const pickOnMapBtn = document.getElementById('pickOnMap');
+    const calcBtn = document.getElementById('calc');
+    const resultsContent = document.getElementById('resultsContent');
+    const summaryDistance = document.getElementById('summaryDistance');
+    const summaryCO2 = document.getElementById('summaryCO2');
+
+    // Map setup
+    const map = L.map('map', {zoomControl:true}).setView([-23.55, -46.63], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap contributors' }).addTo(map);
+
+    let startMarker = null;
+    let endMarker = null;
+    let routingControl = null;
+    let mapSelectionActive = false;
+    let clickToggle = 0; // 0 -> next click sets start, 1 -> next click sets end
+
+    // Utility: format numbers
+    function fmt(n, digits=2){ return Number(n).toLocaleString('pt-BR', {maximumFractionDigits:digits, minimumFractionDigits:digits}); }
+
+    // Haversine fallback (km)
+    function haversine(lat1, lon1, lat2, lon2){
+      const toRad = v => v * Math.PI / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLon/2) * Math.sin(dLon/2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return R * c;
+    }
+
+    // Set or move start marker
+    function setStart(lat, lon, label){
+      if(startMarker) startMarker.setLatLng([lat, lon]).bindPopup(label || 'Início').openPopup();
+      else {
+        startMarker = L.marker([lat, lon], {draggable:true}).addTo(map).bindPopup(label || 'Início').openPopup();
+        startMarker.on('dragend', function(e){
+          const p = e.target.getLatLng();
+          // reverse geocode to fill address (best-effort)
+          reverseGeocode(p.lat, p.lng).then(r => { if(r && r.display_name) startLabel.value = r.display_name; });
+          updateRoute();
+        });
+      }
+      map.setView([lat, lon], Math.max(map.getZoom(), 12));
+      updateRoute();
+    }
+
+    // Set or move end marker
+    function setEnd(lat, lon, label){
+      if(endMarker) endMarker.setLatLng([lat, lon]).bindPopup(label || 'Destino').openPopup();
+      else {
+        endMarker = L.marker([lat, lon], {draggable:true}).addTo(map).bindPopup(label || 'Destino').openPopup();
+        endMarker.on('dragend', function(e){
+          const p = e.target.getLatLng();
+          reverseGeocode(p.lat, p.lng).then(r => { if(r && r.display_name) endLabel.value = r.display_name; });
+          updateRoute();
+        });
+      }
+      map.setView([lat, lon], Math.max(map.getZoom(), 12));
+      updateRoute();
+    }
+
+    // Create or recreate routing control
+    function createRoutingControl(){
+      if(routingControl){
+        map.removeControl(routingControl);
+        routingControl = null;
+      }
+      routingControl = L.Routing.control({
+        waypoints: [
+          startMarker ? startMarker.getLatLng() : null,
+          endMarker ? endMarker.getLatLng() : null
+        ],
+        router: L.Routing.osrmv1({ serviceUrl: 'https://router.project-osrm.org/route/v1' }),
+        show: false,
+        addWaypoints: false,
+        routeWhileDragging: false,
+        fitSelectedRoute: true,
+        createMarker: function() { return null; } // we use our own markers
+      }).addTo(map);
+
+      routingControl.on('routesfound', function(e){
+        const route = e.routes[0];
+        const distanceMeters = route.summary.totalDistance || (route.summary && route.summary.total_distance) || 0;
+        const distanceKm = distanceMeters / 1000;
+        onRouteComputed(distanceKm, false);
+      });
+
+      routingControl.on('routingerror', function(e){
+        // fallback to haversine if possible
+        if(startMarker && endMarker){
+          const s = startMarker.getLatLng();
+          const t = endMarker.getLatLng();
+          const d = haversine(s.lat, s.lng, t.lat, t.lng);
+          onRouteComputed(d, true);
+        } else {
+          resultsContent.innerHTML = `<p class="warn-emoji meta">⚠️ Não foi possível traçar a rota. Verifique os endereços.</p>`;
+        }
+      });
+    }
+
+    // Update route waypoints
+    function updateRoute(){
+      if(!startMarker || !endMarker) return;
+      if(!routingControl) createRoutingControl();
+      routingControl.setWaypoints([startMarker.getLatLng(), endMarker.getLatLng()]);
+    }
+
+    // Called when route distance is available
+    function onRouteComputed(distanceKm, isFallback){
+      // Use selected transport from UI: for this prototype, ask user via prompt for mode (simple)
+      // To keep UI minimal as requested, we'll prompt the user for transport mode at calculation time.
+      // If user cancels, default to 'car'.
+      const mode = window._lastTransportChoice || 'car';
+      const factor = EMISSION_FACTORS[mode] ?? 0;
+      const totalGrams = distanceKm * factor;
+      const totalKg = totalGrams / 1000;
+      const treesPerYearKg = 21.77;
+      const treesNeeded = totalKg / treesPerYearKg;
+      const carKmEquivalent = (factor>0) ? (totalGrams / EMISSION_FACTORS.car) : 0;
+
+      resultsContent.innerHTML = `
+        <div>
+          <p class="data-emoji"><strong>📍 Distância estimada:</strong> <strong>${fmt(distanceKm,2)} km</strong> ${isFallback ? '<span class="meta"> (estimativa em linha reta)</span>' : ''}</p>
+          <p class="co2-emoji"><strong>🌍 Emissão estimada:</strong> <strong>${fmt(totalKg,3)} kg CO₂</strong> (${fmt(totalGrams,0)} g)</p>
+          <p class="transport-emoji"><strong>🚘 Meio:</strong> ${mode === 'bicycle' ? 'Bicicleta 🚲' : mode === 'bus' ? 'Ônibus 🚌' : mode === 'truck' ? 'Caminhão 🚚' : 'Carro 🚗'}</p>
+          <div class="divider" aria-hidden="true"></div>
+          <p class="meta">Equivalências e contexto:</p>
+          <ul style="margin:8px 0 0 16px;color:var(--muted);">
+            <li>🌳 Aproximadamente <strong>${fmt(treesNeeded,2)}</strong> árvores absorveriam essa quantidade em 1 ano (estimativa).</li>
+            <li>🚗 Equivalente a <strong>${fmt(carKmEquivalent,2)}</strong> km rodados por um carro médio (comparação ilustrativa).</li>
+          </ul>
+        </div>
+      `;
+
+      summaryDistance.textContent = `${fmt(distanceKm,2)} km`;
+      summaryCO2.textContent = `${fmt(totalKg,3)} kg CO₂`;
+    }
+
+    // Geocode using Nominatim
+    async function geocodeAddress(address){
+      if(!address || !address.trim()) return null;
+      const q = encodeURIComponent(address.trim());
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${q}&addressdetails=1&accept-language=pt-BR`;
+      try {
+        const res = await fetch(url, {headers: {'Referer': location.origin}});
+        if(!res.ok) return null;
+        const data = await res.json();
+        if(!data || data.length === 0) return null;
+        return data[0];
+      } catch (err) {
+        console.error('Geocoding error', err);
+        return null;
+      }
+    }
+
+    // Reverse geocode
+    async function reverseGeocode(lat, lon){
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&accept-language=pt-BR`;
+      try {
+        const res = await fetch(url, {headers: {'Referer': location.origin}});
+        if(!res.ok) return null;
+        const data = await res.json();
+        return data;
+      } catch (err) {
+        console.error('Reverse geocode error', err);
+        return null;
+      }
+    }
+
+    // Button handlers
+    locStartBtn.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      const addr = startLabel.value;
+      if(!addr || !addr.trim()){ alert('Digite um endereço inicial antes de localizar.'); return; }
+      locStartBtn.textContent = '🔎 Localizando...';
+      const r = await geocodeAddress(addr);
+      locStartBtn.textContent = '🔎 Localizar início';
+      if(!r){ alert('Endereço inicial não encontrado. Tente ser mais específico.'); return; }
+      setStart(parseFloat(r.lat), parseFloat(r.lon), r.display_name);
+      startLabel.value = r.display_name;
+    });
+
+    locEndBtn.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      const addr = endLabel.value;
+      if(!addr || !addr.trim()){ alert('Digite um endereço final antes de localizar.'); return; }
+      locEndBtn.textContent = '🔎 Localizando...';
+      const r = await geocodeAddress(addr);
+      locEndBtn.textContent = '🔎 Localizar destino';
+      if(!r){ alert('Endereço final não encontrado. Tente ser mais específico.'); return; }
+      setEnd(parseFloat(r.lat), parseFloat(r.lon), r.display_name);
+      endLabel.value = r.display_name;
+    });
+
+    useLocationBtn.addEventListener('click', (e)=>{
+      e.preventDefault();
+      if(!navigator.geolocation){ alert('Geolocalização não suportada neste navegador.'); return; }
+      useLocationBtn.textContent = '📡 Obtendo localização...';
+      navigator.geolocation.getCurrentPosition(async (pos)=>{
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        setStart(lat, lon, 'Minha localização');
+        const rev = await reverseGeocode(lat, lon);
+        if(rev && rev.display_name) startLabel.value = rev.display_name;
+        useLocationBtn.textContent = '📡 Localização atual';
+      }, (err)=>{
+        useLocationBtn.textContent = '📡 Localização atual';
+        alert('Erro ao obter localização: ' + err.message);
+      }, {enableHighAccuracy:true, timeout:10000});
+    });
+
+    // Map selection toggle
+    pickOnMapBtn.addEventListener('click', (e)=>{
+      e.preventDefault();
+      mapSelectionActive = !mapSelectionActive;
+      pickOnMapBtn.textContent = mapSelectionActive ? '🗺️ Seleção ativa: clique no mapa' : '🗺️ Selecionar no mapa';
+      map.getContainer().style.cursor = mapSelectionActive ? 'crosshair' : '';
+    });
+
+    // Map click: alternate start/end
+    map.on('click', async function(e){
+      if(!mapSelectionActive) return;
+      const lat = e.latlng.lat;
+      const lon = e.latlng.lng;
+      if(clickToggle === 0){
+        setStart(lat, lon, 'Início (mapa)');
+        const rev = await reverseGeocode(lat, lon);
+        if(rev && rev.display_name) startLabel.value = rev.display_name;
+        clickToggle = 1;
+      } else {
+        setEnd(lat, lon, 'Destino (mapa)');
+        const rev = await reverseGeocode(lat, lon);
+        if(rev && rev.display_name) endLabel.value = rev.display_name;
+        clickToggle = 0;
+      }
+      // keep selection active so user can set both points; they can toggle off when done
+    });
+
+    // When user presses Enter in address fields, trigger geocoding + map update
+    startLabel.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter'){ e.preventDefault(); locStartBtn.click(); }
+    });
+    endLabel.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter'){ e.preventDefault(); locEndBtn.click(); }
+    });
+
+    // If user pastes or blurs the field, attempt to geocode (debounced)
+    let geocodeTimer = null;
+    function scheduleGeocodeStart(){
+      clearTimeout(geocodeTimer);
+      geocodeTimer = setTimeout(()=>{ locStartBtn.click(); }, 800);
+    }
+    function scheduleGeocodeEnd(){
+      clearTimeout(geocodeTimer);
+      geocodeTimer = setTimeout(()=>{ locEndBtn.click(); }, 800);
+    }
+    startLabel.addEventListener('blur', scheduleGeocodeStart);
+    endLabel.addEventListener('blur', scheduleGeocodeEnd);
+
+    // Calculate emission: prompt for transport mode, then compute using routing distance (or fallback)
+    calcBtn.addEventListener('click', async (e)=>{
+      e.preventDefault();
+      if(!startMarker || !endMarker){
+        alert('Defina ambos os pontos (início e destino) antes de calcular. Use os botões "Localizar" ou clique no mapa.');
+        return;
+      }
+
+      // Ask user for transport mode in a friendly prompt (keeps UI minimal as requested)
+      const mode = await chooseTransportMode();
+      if(!mode) return; // user cancelled
+      window._lastTransportChoice = mode;
+
+      // Ensure routing control exists and request route
+      if(!routingControl) createRoutingControl();
+      // routingControl will trigger 'routesfound' and call onRouteComputed
+      updateRoute();
+      // Provide immediate feedback while route is computed
+      resultsContent.innerHTML = `<p class="meta">Calculando rota e estimativa... ⏳</p>`;
+    });
+
+    // Simple transport chooser modal using prompt (keeps prototype self-contained)
+    async function chooseTransportMode(){
+      // Provide a clear prompt with options
+      const msg = 'Escolha o meio de transporte:\n1 - Bicicleta 🚲\n2 - Carro 🚗\n3 - Ônibus 🚌\n4 - Caminhão 🚚\n\nDigite 1,2,3 ou 4 (Cancelar para usar Carro).';
+      const res = prompt(msg, '2');
+      if(res === null) return 'car';
+      const v = res.toString().trim();
+      if(v === '1') return 'bicycle';
+      if(v === '2') return 'car';
+      if(v === '3') return 'bus';
+      if(v === '4') return 'truck';
+      // fallback
+      return 'car';
+    }
+
+    // Initialize example markers and routing
+    (function init(){
+      // Example addresses (São Paulo)
+      startLabel.value = 'Av. Paulista, São Paulo';
+      endLabel.value = 'Estação da Luz, São Paulo';
+
+      // Try to geocode both automatically (best-effort)
+      (async ()=>{
+        const s = await geocodeAddress(startLabel.value);
+        if(s) setStart(parseFloat(s.lat), parseFloat(s.lon), s.display_name);
+        const t = await geocodeAddress(endLabel.value);
+        if(t) setEnd(parseFloat(t.lat), parseFloat(t.lon), t.display_name);
+        // create routing control and compute initial route
+        createRoutingControl();
+        updateRoute();
+      })();
+    })();
+
+    // Keep map responsive
+    window.addEventListener('resize', ()=>{ map.invalidateSize(); });
+  </script>
+</body>
+</html>
